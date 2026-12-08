@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/game_provider.dart';
 import '../../models/game_state.dart';
 import '../../models/playing_card.dart';
+import '../../services/asset_registry_service.dart';
 import '../../services/device_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/playing_card_widget.dart';
@@ -14,7 +16,12 @@ import '../stats/match_stats_screen.dart';
 
 class GameScreen extends ConsumerStatefulWidget {
   final String matchId;
-  const GameScreen({super.key, required this.matchId});
+  final SupabaseClient? supabaseClient;
+  const GameScreen({
+    super.key,
+    required this.matchId,
+    this.supabaseClient,
+  });
 
   @override
   ConsumerState<GameScreen> createState() => _GameScreenState();
@@ -85,6 +92,33 @@ class _GameScreenState extends ConsumerState<GameScreen>
         () => ref.read(gameProvider.notifier).loadGame(widget.matchId, userId),
       );
     }
+    _revalidateCatalog();
+  }
+
+  @override
+  void didUpdateWidget(covariant GameScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.matchId != widget.matchId) {
+      _revalidateCatalog();
+    }
+  }
+
+  void _revalidateCatalog() {
+    Future<void>.microtask(() {
+      if (!mounted) return;
+      SupabaseClient? client = widget.supabaseClient;
+      if (client == null) {
+        try {
+          client = Supabase.instance.client;
+        } catch (_) {
+          client = null;
+        }
+      }
+      AssetRegistryService.instance.hydrateCatalog(
+        supabaseClient: client,
+        force: client != null,
+      );
+    });
   }
 
   @override

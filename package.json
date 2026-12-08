@@ -1,0 +1,11 @@
+{
+  "name": "war-second-wind",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "health:emit": "sunshade-health-emit --app-id war-second-wind --display-name \"War: Second Wind\" --out build/web/api/health.json --out build/web/version.json"
+  },
+  "dependencies": {
+    "@digitalcanopy/health": "^0.2.0"
+  }
+}
