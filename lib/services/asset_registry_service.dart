@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -214,11 +215,15 @@ class AssetRegistryService {
   final ValueNotifier<int> swapRevision = ValueNotifier<int>(0);
   bool _hydrated = false;
   bool _hydratedFromRemote = false;
+  int _hydrationEpoch = 0;
   List<WswCatalogAsset> _cachedCatalog = seedCatalog;
+
+  static const Duration defaultRemoteTimeout = Duration(seconds: 5);
 
   bool get isHydrated => _hydrated;
 
   void reset() {
+    _hydrationEpoch++;
     _overrides.clear();
     _catalogEntries.clear();
     _packOverrides.clear();
@@ -245,6 +250,7 @@ class AssetRegistryService {
   }
 
   void loadCatalog(List<WswCatalogAsset> assets, {String? scope}) {
+    _hydrationEpoch++;
     final filtered = (scope == null
             ? assets
             : assets.where((a) => a.appScope == scope || a.appScope == 'all'))
@@ -252,9 +258,10 @@ class AssetRegistryService {
     _catalogEntries.clear();
     for (final asset in filtered) {
       final cleanKey = asset.assetKey.trim();
-      if (cleanKey.isEmpty) continue;
+      final cleanUrl = asset.cdnUrl.trim();
+      if (cleanKey.isEmpty || cleanUrl.isEmpty) continue;
       _catalogEntries[cleanKey] = WswAssetOverride(
-        url: asset.cdnUrl,
+        url: cleanUrl,
         metadata: asset.metadata,
       );
     }
@@ -266,38 +273,53 @@ class AssetRegistryService {
   Future<List<WswCatalogAsset>> hydrateCatalog({
     SupabaseClient? supabaseClient,
     bool force = false,
+    Duration remoteTimeout = defaultRemoteTimeout,
   }) async {
-    if (_hydrated && !force && (supabaseClient == null || _hydratedFromRemote)) {
+    if (_hydrated && !force && supabaseClient == null) {
       return _cachedCatalog;
     }
 
     if (supabaseClient != null) {
+      final requestEpoch = ++_hydrationEpoch;
       try {
         final rows = await supabaseClient
             .schema('catalog')
             .from('assets')
             .select('app_scope, category, asset_key, cdn_url, metadata')
-            .inFilter('app_scope', [appScope, 'all']);
+            .inFilter('app_scope', [appScope, 'all'])
+            .timeout(remoteTimeout);
+
+        if (requestEpoch != _hydrationEpoch) {
+          return _cachedCatalog;
+        }
 
         if (rows.isNotEmpty) {
           final parsed = rows
               .map(WswCatalogAsset.fromMap)
-              .where((a) => a.assetKey.isNotEmpty && a.cdnUrl.isNotEmpty)
+              .where(
+                (a) =>
+                    a.assetKey.trim().isNotEmpty &&
+                    a.cdnUrl.trim().isNotEmpty &&
+                    (a.appScope == appScope || a.appScope == 'all'),
+              )
               .toList();
           if (parsed.isNotEmpty) {
             _hydratedFromRemote = true;
             loadCatalog(parsed, scope: appScope);
-            return parsed;
+            return _cachedCatalog;
           }
         }
       } catch (err) {
-        debugPrint('[AssetRegistryService] Remote catalog unavailable, using seed: $err');
+        debugPrint('[AssetRegistryService] Remote catalog unavailable: $err');
+        if (requestEpoch != _hydrationEpoch || _hydrated) {
+          return _cachedCatalog;
+        }
       }
     }
 
     _hydratedFromRemote = false;
     loadCatalog(seedCatalog, scope: appScope);
-    return seedCatalog;
+    return _cachedCatalog;
   }
 
   static String cardKeyFor(PlayingCard card) {

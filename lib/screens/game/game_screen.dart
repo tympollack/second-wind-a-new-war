@@ -16,7 +16,12 @@ import '../stats/match_stats_screen.dart';
 
 class GameScreen extends ConsumerStatefulWidget {
   final String matchId;
-  const GameScreen({super.key, required this.matchId});
+  final SupabaseClient? supabaseClient;
+  const GameScreen({
+    super.key,
+    required this.matchId,
+    this.supabaseClient,
+  });
 
   @override
   ConsumerState<GameScreen> createState() => _GameScreenState();
@@ -87,14 +92,32 @@ class _GameScreenState extends ConsumerState<GameScreen>
         () => ref.read(gameProvider.notifier).loadGame(widget.matchId, userId),
       );
     }
-    Future.microtask(() {
-      SupabaseClient? client;
-      try {
-        client = Supabase.instance.client;
-      } catch (_) {
-        client = null;
+    _revalidateCatalog();
+  }
+
+  @override
+  void didUpdateWidget(covariant GameScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.matchId != widget.matchId) {
+      _revalidateCatalog();
+    }
+  }
+
+  void _revalidateCatalog() {
+    Future<void>.microtask(() {
+      if (!mounted) return;
+      SupabaseClient? client = widget.supabaseClient;
+      if (client == null) {
+        try {
+          client = Supabase.instance.client;
+        } catch (_) {
+          client = null;
+        }
       }
-      return AssetRegistryService.instance.hydrateCatalog(supabaseClient: client);
+      AssetRegistryService.instance.hydrateCatalog(
+        supabaseClient: client,
+        force: client != null,
+      );
     });
   }
 
